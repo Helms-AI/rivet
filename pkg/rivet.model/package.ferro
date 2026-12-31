@@ -1,0 +1,9 @@
+/// `dev.rivet.model`: clean-room SemVer 2.0, range constraints & acyclic dependency DAG
+/// (`@ferro/dev-rivet-model@1`).
+Package {
+    name: "dev.rivet.model"
+    src: "."
+    version: "0.1.0"
+    caps: []
+    deps: []
+}
