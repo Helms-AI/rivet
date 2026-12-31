@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "files": [
+    ".agents/rules/hub--ferro-hub--stacks--ferro-compiler-pitfalls.md",
+    ".agents/rules/hub--ferro-hub--workflows--cross-repo-handoff.md",
+    ".agents/rules/hub--ferro-hub--workflows--gitflow-release.md",
+    ".agents/rules/hub--ferro-hub--workflows--new-ferro-repo.md",
+    ".claude/rules/hub/ferro-hub/stacks/ferro-compiler-pitfalls.md",
+    ".claude/settings.json",
+    ".claude/skills/rule-hub--ferro-hub--workflows--cross-repo-handoff/SKILL.md",
+    ".claude/skills/rule-hub--ferro-hub--workflows--gitflow-release/SKILL.md",
+    ".claude/skills/rule-hub--ferro-hub--workflows--new-ferro-repo/SKILL.md",
+    ".codex/rules/rulebook-centralized-workflows-only.rules",
+    ".codex/rules/rulebook-ferro-git-safety.rules",
+    "AGENTS.md",
+    "CLAUDE.md"
+  ],
+  "managedSettingsEntries": {
+    ".claude/settings.json": {
+      "allow": [],
+      "ask": [
+        "Bash(git reset --hard*)"
+      ],
+      "deny": [
+        "Bash(git push --force*)",
+        "Bash(git push --force-with-lease*)",
+        "Bash(git push -f*)",
+        "Bash(git push*)"
+      ]
+    }
+  }
+}

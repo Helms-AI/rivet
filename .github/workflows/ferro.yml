@@ -1,0 +1,20 @@
+name: ferro
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ferro:
+    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-ci-lib.yml@v1.2.0
+    with:
+      ferro-version: "0.3.0"
+      version-file: pkg/rivet/version.ferro
+      pure-ferro-dirs: pkg
+      workflows-ref: v1.2.0

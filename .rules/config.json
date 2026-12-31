@@ -1,0 +1,36 @@
+{
+  "version": 3,
+  "initialized": true,
+  "scope": "project",
+  "harnesses": [
+    "claude",
+    "codex",
+    "antigravity"
+  ],
+  "agentsMdMode": "generated",
+  "claudeShim": "root",
+  "claudeOnDemand": "skill",
+  "claudeManual": "skill",
+  "codexIndex": true,
+  "budgets": {
+    "agentsMdMaxBytes": 24000,
+    "codexCombinedMaxBytes": 32768,
+    "claudeRecommendedLines": 200,
+    "antigravityRuleMaxBytes": 24000,
+    "antigravityAlwaysMaxTokens": 20000
+  },
+  "hubs": [
+    {
+      "enabled": true,
+      "packs": [
+        "base"
+      ],
+      "include": [],
+      "exclude": [],
+      "name": "ferro-hub",
+      "remote": "github:Helms-AI/ferro-rulebook-hub"
+    }
+  ],
+  "initializedAt": "2026-12-31T09:01:28.951Z",
+  "pluginVersion": "0.11.1"
+}

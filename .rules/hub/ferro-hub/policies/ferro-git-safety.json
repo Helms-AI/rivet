@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "id": "ferro-git-safety",
+  "description": "Deterministically forbids git force-push, prompts on git reset --hard, and restricts git worktree add to ~/.worktrees/** across all Ferro repos.",
+  "locked": true,
+  "rules": [
+    {
+      "decision": "forbidden",
+      "justification": "Never force-push branches in Ferro repositories.",
+      "kind": "command",
+      "pattern": [
+        "git",
+        "push",
+        [
+          "--force",
+          "-f",
+          "--force-with-lease"
+        ]
+      ]
+    },
+    {
+      "decision": "forbidden",
+      "justification": "Never force-push branches in Ferro repositories.",
+      "kind": "command",
+      "pattern": [
+        "git",
+        "push",
+        "*",
+        [
+          "--force",
+          "-f",
+          "--force-with-lease"
+        ]
+      ]
+    },
+    {
+      "decision": "forbidden",
+      "justification": "Never force-push branches in Ferro repositories.",
+      "kind": "command",
+      "pattern": [
+        "git",
+        "push",
+        "*",
+        "*",
+        [
+          "--force",
+          "-f",
+          "--force-with-lease"
+        ]
+      ]
+    },
+    {
+      "decision": "prompt",
+      "justification": "Confirm before discarding uncommitted local work with git reset --hard.",
+      "kind": "command",
+      "pattern": [
+        "git",
+        "reset",
+        "--hard"
+      ]
+    },
+    {
+      "decision": "allow",
+      "justification": "Create Ferro git worktrees exclusively under ~/.worktrees/<repo>/<slug>.",
+      "kind": "command",
+      "path_args": {
+        "allow_under": [
+          "~/.worktrees/**"
+        ]
+      },
+      "pattern": [
+        "git",
+        "worktree",
+        "add"
+      ]
+    }
+  ]
+}

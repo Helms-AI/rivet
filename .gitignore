@@ -1,0 +1,9 @@
+target/
+.build/
+hosts/swift/.build/
+hosts/swift/.swiftpm/
+*.o
+*.ll
+*.dSYM/
+.DS_Store
+*.tmp.*

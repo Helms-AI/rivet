@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "id": "centralized-workflows-only",
+  "description": "Deterministically blocks AI agents from writing bespoke GitHub Actions workflow files inside subscribed Ferro repositories. Workflow logic belongs centrally in Helms-AI/ferro-workflows.",
+  "locked": true,
+  "rules": [
+    {
+      "decision": "forbidden",
+      "justification": "Ferro repositories must use only a thin .github/workflows/ferro.yml caller referencing Helms-AI/ferro-workflows. Update Helms-AI/ferro-workflows instead.",
+      "kind": "file_write",
+      "paths": [
+        ".github/workflows/*.yml",
+        ".github/workflows/*.yaml"
+      ]
+    }
+  ]
+}

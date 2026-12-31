@@ -1,0 +1,9 @@
+/// `dev.rivet`: pure-Ferro, zero-vtable package manager and build system
+/// (`@ferro/dev-rivet@1`).
+Package {
+    name: "dev.rivet"
+    src: "."
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Stdio]
+    deps: []
+}

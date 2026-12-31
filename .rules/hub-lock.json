@@ -1,0 +1,154 @@
+{
+  "version": 2,
+  "resolvedOrder": [
+    "ferro-hub"
+  ],
+  "pulledAt": "2026-12-31T09:01:35.537Z",
+  "hubs": {
+    "ferro-hub": {
+      "direct": true,
+      "via": [],
+      "parents": [],
+      "remote": "github:Helms-AI/ferro-rulebook-hub",
+      "commit": "30c410391d7bda853ca8e72207afbe68fc3bc362",
+      "packs": [
+        "base"
+      ],
+      "requiredPacks": [
+        "base"
+      ],
+      "include": [],
+      "exclude": []
+    }
+  },
+  "files": {
+    "hub/ferro-hub/global/blood-parity-first.md": {
+      "hub": "ferro-hub",
+      "source": "rules/global/blood-parity-first.md",
+      "kind": "rule",
+      "sha256": "8b2326c6c27b5c5f58db1bff6305698004e03ea017654b115b90d6d53f59a5fd",
+      "locked": true,
+      "viaHubs": []
+    },
+    "hub/ferro-hub/global/centralized-workflows.md": {
+      "hub": "ferro-hub",
+      "source": "rules/global/centralized-workflows.md",
+      "kind": "rule",
+      "sha256": "11b482cebbb8423c777ac3733e7fece4efa86889c54493991fb0aa5b36b1fbb8",
+      "locked": true,
+      "viaHubs": []
+    },
+    "hub/ferro-hub/global/cli-domains-and-no-scripts.md": {
+      "hub": "ferro-hub",
+      "source": "rules/global/cli-domains-and-no-scripts.md",
+      "kind": "rule",
+      "sha256": "1005600a5f6f890dba7a447a4ab21487cd605494532e193bb01c59164c2a5912",
+      "locked": true,
+      "viaHubs": []
+    },
+    "hub/ferro-hub/global/core.md": {
+      "hub": "ferro-hub",
+      "source": "rules/global/core.md",
+      "kind": "rule",
+      "sha256": "140a58bc2402ac6adec191693c116a164ca6c3c1c917617653430ef0bd0f54ce",
+      "locked": true,
+      "viaHubs": []
+    },
+    "hub/ferro-hub/global/cross-repo-session-handoff.md": {
+      "hub": "ferro-hub",
+      "source": "rules/global/cross-repo-session-handoff.md",
+      "kind": "rule",
+      "sha256": "d19cc7872da1d5bf3752032686b573e0a20629efa65947d9165dfe5ba36a27d3",
+      "locked": true,
+      "viaHubs": []
+    },
+    "hub/ferro-hub/global/gitflow-semver.md": {
+      "hub": "ferro-hub",
+      "source": "rules/global/gitflow-semver.md",
+      "kind": "rule",
+      "sha256": "8068dcf5628447d87786940f7e3cb604f56dc938f2268a2e61531caa957077d1",
+      "locked": true,
+      "viaHubs": []
+    },
+    "hub/ferro-hub/global/northstar-project-management.md": {
+      "hub": "ferro-hub",
+      "source": "rules/global/northstar-project-management.md",
+      "kind": "rule",
+      "sha256": "e4091e910837eb8a41a812435df0a2755d1a90b05bc44643c8929de825f81ad6",
+      "locked": false,
+      "viaHubs": []
+    },
+    "hub/ferro-hub/global/package-naming-taxonomy.md": {
+      "hub": "ferro-hub",
+      "source": "rules/global/package-naming-taxonomy.md",
+      "kind": "rule",
+      "sha256": "7031080e1bbf7b3899027e15d28b576d718c51bb8ff4b23f03ef9583bc263027",
+      "locked": true,
+      "viaHubs": []
+    },
+    "hub/ferro-hub/global/pure-ferro-patterns.md": {
+      "hub": "ferro-hub",
+      "source": "rules/global/pure-ferro-patterns.md",
+      "kind": "rule",
+      "sha256": "48f60ac29c9cffdd2f95e9a8c5e0f637f23277b4aa75d6df7bd3c18726100ef0",
+      "locked": true,
+      "viaHubs": []
+    },
+    "hub/ferro-hub/global/tdd-and-perf.md": {
+      "hub": "ferro-hub",
+      "source": "rules/global/tdd-and-perf.md",
+      "kind": "rule",
+      "sha256": "5715b89830b03d33e1ab4c10cd4d891864584fa402938e85ce3d4bfa8a727dce",
+      "locked": true,
+      "viaHubs": []
+    },
+    "hub/ferro-hub/policies/centralized-workflows-only.json": {
+      "hub": "ferro-hub",
+      "source": "policies/centralized-workflows-only.json",
+      "kind": "policy",
+      "sha256": "794e23bd69f2e9619151cf5a8fbdb71d68beeaeaeb520148ef9913fa7c3b523f",
+      "locked": true,
+      "viaHubs": []
+    },
+    "hub/ferro-hub/policies/ferro-git-safety.json": {
+      "hub": "ferro-hub",
+      "source": "policies/ferro-git-safety.json",
+      "kind": "policy",
+      "sha256": "8a5d22565e3f79662432a204a5b5aeb618da72c1ee72b342088e8500ad7bd42e",
+      "locked": true,
+      "viaHubs": []
+    },
+    "hub/ferro-hub/stacks/ferro-compiler-pitfalls.md": {
+      "hub": "ferro-hub",
+      "source": "rules/stacks/ferro-compiler-pitfalls.md",
+      "kind": "rule",
+      "sha256": "b727562c235cdbf7c97c3d09d4d1b45fb8f14abc9ce0104257bc4b8ca34332c3",
+      "locked": false,
+      "viaHubs": []
+    },
+    "hub/ferro-hub/workflows/cross-repo-handoff.md": {
+      "hub": "ferro-hub",
+      "source": "rules/workflows/cross-repo-handoff.md",
+      "kind": "rule",
+      "sha256": "c783ba3ecd4225ac8bbb60491c5cd73f8f37e73afaf794bfe6663e672bc43d36",
+      "locked": true,
+      "viaHubs": []
+    },
+    "hub/ferro-hub/workflows/gitflow-release.md": {
+      "hub": "ferro-hub",
+      "source": "rules/workflows/gitflow-release.md",
+      "kind": "rule",
+      "sha256": "eec90165b8786f4324140ca6f2f47cda77be5c97d1536cf7e4bb65b9b9b946a6",
+      "locked": false,
+      "viaHubs": []
+    },
+    "hub/ferro-hub/workflows/new-ferro-repo.md": {
+      "hub": "ferro-hub",
+      "source": "rules/workflows/new-ferro-repo.md",
+      "kind": "rule",
+      "sha256": "0002186d4868c642f1d1f1e96180e660d40fbf569d32b29db469e9e3d203e890",
+      "locked": false,
+      "viaHubs": []
+    }
+  }
+}
