@@ -1,0 +1,12 @@
+/// `dev.rivet.recipe`: clean-room capability-sandboxed JS recipe engine targeting `@ferro/js-runtime@1`
+/// (`@ferro/dev-rivet-recipe@1`).
+Package {
+    name: "dev.rivet.recipe"
+    src: "."
+    version: "0.2.0"
+    caps: []
+    deps: [
+        Dep { name: "dev.rivet.model" },
+        Dep { name: "dev.rivet.store" }
+    ]
+}

@@ -1,0 +1,232 @@
+// Rivet Recipe (clean-room) — @ferro/js-runtime@1 defense-in-depth JS lexer check, grant ceiling & SHA-256 bound plan.
+// Primary isolation MUST be enforced inside @ferro/js-runtime@1 (frozen empty intrinsics realm, zero ambient host
+// bindings, enforced step/memory/stack/wall-clock traps). This lexical verifier is defense-in-depth only.
+namespace dev.rivet.recipe;
+
+pub fn rrec_contract_id() -> str { "@ferro/dev-rivet-recipe@1" }
+pub fn rrec_js_runtime_contract_id() -> str { "@ferro/js-runtime@1" }
+pub fn rrec_max_source_bytes() -> u64 { 131072u64 }
+pub fn rrec_max_steps() -> u64 { 100000u64 }
+pub fn rrec_min_mem_bytes() -> u64 { 4096u64 }
+pub fn rrec_max_mem_bytes() -> u64 { 16777216u64 }
+
+pub struct RrecCaps {
+    pub allow_fs_read: bool,
+    pub allow_env: bool,
+    pub allow_net: bool,
+}
+
+pub struct RrecPlan {
+    pub runtime_id: str,
+    pub pkg_name: str,
+    pub source_sha256: str,
+    pub max_steps: u64,
+    pub max_mem_bytes: u64,
+    pub caps: RrecCaps,
+}
+
+priv fn rrec_is_ident_start(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 95u8 || c == 36u8
+}
+
+priv fn rrec_is_ident_char(c: u8) -> bool {
+    rrec_is_ident_start(c) || (c >= 48u8 && c <= 57u8)
+}
+
+priv fn rrec_is_forbidden_ident(tok: str) -> bool {
+    tok == "eval" || tok == "Function" || tok == "AsyncFunction" || tok == "GeneratorFunction"
+        || tok == "AsyncGeneratorFunction" || tok == "process" || tok == "require"
+        || tok == "Deno" || tok == "Bun" || tok == "global" || tok == "globalThis"
+        || tok == "window" || tok == "self" || tok == "frames" || tok == "top" || tok == "parent"
+        || tok == "this" || tok == "Reflect" || tok == "Proxy" || tok == "Object"
+        || tok == "WebAssembly" || tok == "Buffer" || tok == "module" || tok == "exports"
+        || tok == "Worker" || tok == "SharedArrayBuffer" || tok == "Atomics"
+        || tok == "FinalizationRegistry" || tok == "WeakRef" || tok == "fetch"
+        || tok == "XMLHttpRequest" || tok == "WebSocket" || tok == "EventSource"
+        || tok == "navigator" || tok == "importScripts" || tok == "setTimeout"
+        || tok == "setInterval" || tok == "setImmediate" || tok == "queueMicrotask"
+        || tok == "__proto__" || tok == "prototype" || tok == "constructor"
+        || tok == "with" || tok == "arguments" || tok == "System" || tok == "load"
+        || tok == "os" || tok == "fs" || tok == "std" || tok == "import"
+}
+
+pub fn rrec_default_caps() -> RrecCaps {
+    RrecCaps { allow_fs_read: false, allow_env: false, allow_net: false }
+}
+
+// Strict ASCII JS lexical verifier (defense-in-depth):
+// - Rejects non-ASCII (>= 0x80) and control bytes (except \t, \n, \r).
+// - Strips // and /* */ comments so benign comment prose doesn't false-positive; rejects unterminated comments.
+// - Rejects backslash escapes (\u, \x) in identifiers and computed member access with quotes/backticks/+.
+// - Checks all identifier tokens against the expanded forbidden host/reflection/prototype set (incl. static/dynamic import).
+// - Rejects `export ... from` re-exports.
+pub fn rrec_verify_source_sandbox(src: str) -> Result<bool, str> {
+    let n: u64 = src.len()
+    if n == 0u64 || n > rrec_max_source_bytes() {
+        return Result<bool, str>.Err("recipe: source length out of bounds")
+    }
+    let i: u64 = 0u64
+    let bracket_depth: u64 = 0u64
+    let saw_export: bool = false
+    while i < n {
+        let c: u8 = src.byte(i)
+        if c >= 0x80u8 || (c < 0x20u8 && c != 9u8 && c != 10u8 && c != 13u8) || c == 0x7fu8 {
+            return Result<bool, str>.Err("recipe: non-ASCII or control byte forbidden")
+        }
+        // Line comment //
+        if c == 47u8 && i + 1u64 < n && src.byte(i + 1u64) == 47u8 {
+            i = i + 2u64
+            while i < n && src.byte(i) != 10u8 { i = i + 1u64 }
+            continue
+        }
+        // Block comment /* ... */
+        if c == 47u8 && i + 1u64 < n && src.byte(i + 1u64) == 42u8 {
+            i = i + 2u64
+            let closed: bool = false
+            while i + 1u64 < n {
+                if src.byte(i) == 42u8 && src.byte(i + 1u64) == 47u8 {
+                    i = i + 2u64
+                    closed = true
+                    break
+                }
+                i = i + 1u64
+            }
+            if !closed { return Result<bool, str>.Err("recipe: unterminated block comment") }
+            continue
+        }
+        // Reject backslash unicode/hex escapes outside string literals (e.g. \u0065val)
+        if c == 92u8 {
+            return Result<bool, str>.Err("recipe: escape sequence forbidden in JS code")
+        }
+        // Track computed bracket depth; forbid strings, backticks, and + inside [...]
+        if c == 91u8 {
+            bracket_depth = bracket_depth + 1u64
+            i = i + 1u64
+            continue
+        }
+        if c == 93u8 {
+            if bracket_depth > 0u64 { bracket_depth = bracket_depth - 1u64 }
+            i = i + 1u64
+            continue
+        }
+        if bracket_depth > 0u64 && (c == 34u8 || c == 39u8 || c == 96u8 || c == 43u8) {
+            return Result<bool, str>.Err("recipe: dynamic computed property expression forbidden")
+        }
+        // Template literals rejected in defense-in-depth mode
+        if c == 96u8 {
+            return Result<bool, str>.Err("recipe: template literals forbidden in restricted recipe")
+        }
+        // String literals (' or ")
+        if c == 34u8 || c == 39u8 {
+            let q: u8 = c
+            i = i + 1u64
+            let closed: bool = false
+            while i < n {
+                let sc: u8 = src.byte(i)
+                if sc == 92u8 {
+                    if i + 1u64 >= n { return Result<bool, str>.Err("recipe: dangling escape in string") }
+                    let nxt: u8 = src.byte(i + 1u64)
+                    if nxt == 117u8 || nxt == 120u8 {
+                        return Result<bool, str>.Err("recipe: hex/unicode escape forbidden in string")
+                    }
+                    i = i + 2u64
+                    continue
+                }
+                if sc == q {
+                    i = i + 1u64
+                    closed = true
+                    break
+                }
+                i = i + 1u64
+            }
+            if !closed { return Result<bool, str>.Err("recipe: unterminated string literal") }
+            continue
+        }
+        // Identifier token
+        if rrec_is_ident_start(c) {
+            let tok: str = ""
+            while i < n && rrec_is_ident_char(src.byte(i)) {
+                tok.push_byte(src.byte(i))
+                i = i + 1u64
+            }
+            if i < n && src.byte(i) == 92u8 {
+                return Result<bool, str>.Err("recipe: unicode escape inside identifier forbidden")
+            }
+            if rrec_is_forbidden_ident(tok) {
+                return Result<bool, str>.Err("recipe: forbidden host/sandbox-escape identifier")
+            }
+            if tok == "export" { saw_export = true }
+            else if saw_export && tok == "from" {
+                return Result<bool, str>.Err("recipe: export-from module loading forbidden")
+            }
+            continue
+        }
+        if c == 59u8 { saw_export = false }
+        i = i + 1u64
+    }
+    Result<bool, str>.Ok(true)
+}
+
+pub fn rrec_compile_plan_with_grant(pkg_name: str, src: str, caps: RrecCaps, grant: RrecCaps, steps: u64, mem_bytes: u64) -> Result<RrecPlan, str> {
+    if !rmod_is_valid_pkg_name(pkg_name) { return Result<RrecPlan, str>.Err("recipe: invalid package name") }
+    if steps == 0u64 || steps > rrec_max_steps() { return Result<RrecPlan, str>.Err("recipe: step budget out of bounds") }
+    if mem_bytes < rrec_min_mem_bytes() || mem_bytes > rrec_max_mem_bytes() {
+        return Result<RrecPlan, str>.Err("recipe: memory budget out of bounds")
+    }
+    if (caps.allow_fs_read && !grant.allow_fs_read)
+        || (caps.allow_env && !grant.allow_env)
+        || (caps.allow_net && !grant.allow_net) {
+        return Result<RrecPlan, str>.Err("recipe: requested capability exceeds root grant ceiling")
+    }
+    let _ok: bool = match rrec_verify_source_sandbox(src) {
+        .Ok(b) => b,
+        .Err(e) => return Result<RrecPlan, str>.Err(e),
+    }
+    let src_sha: str = rstr_sha256_bytes_hex(std.bytes.from_str(src).view_of())
+    Result<RrecPlan, str>.Ok(RrecPlan {
+        runtime_id: rrec_js_runtime_contract_id(),
+        pkg_name: pkg_name,
+        source_sha256: src_sha,
+        max_steps: steps,
+        max_mem_bytes: mem_bytes,
+        caps: caps,
+    })
+}
+
+pub fn rrec_compile_plan(pkg_name: str, src: str, caps: RrecCaps, steps: u64, mem_bytes: u64) -> Result<RrecPlan, str> {
+    rrec_compile_plan_with_grant(pkg_name, src, caps, rrec_default_caps(), steps, mem_bytes)
+}
+
+test "rivet_recipe_js_runtime_sandbox_and_caps" {
+    assert rrec_contract_id() == "@ferro/dev-rivet-recipe@1"
+    assert rrec_js_runtime_contract_id() == "@ferro/js-runtime@1"
+    let dc: RrecCaps = rrec_default_caps()
+    assert !dc.allow_fs_read && !dc.allow_env && !dc.allow_net
+    let good: str = "// build process comment\nexport function build(ctx) { return { out: \"bin/app\", evaluate: true }; }"
+    let pl: RrecPlan = match rrec_compile_plan("my-app", good, dc, 5000u64, 1048576u64) {
+        .Ok(p) => p,
+        .Err(_) => RrecPlan { runtime_id: "", pkg_name: "", source_sha256: "", max_steps: 0u64, max_mem_bytes: 0u64, caps: dc },
+    }
+    assert pl.runtime_id == "@ferro/js-runtime@1" && pl.max_steps == 5000u64 && rlck_is_valid_sha256(pl.source_sha256)
+    // Reject cap escalation above default deny ceiling & tiny memory budget
+    let esc: RrecCaps = RrecCaps { allow_fs_read: true, allow_env: false, allow_net: false }
+    assert match rrec_compile_plan("my-app", good, esc, 5000u64, 1048576u64) { .Err(_) => true, .Ok(_) => false }
+    assert match rrec_compile_plan_with_grant("my-app", good, esc, esc, 5000u64, 1048576u64) { .Ok(_) => true, .Err(_) => false }
+    assert match rrec_compile_plan("my-app", good, dc, 5000u64, 1u64) { .Err(_) => true, .Ok(_) => false }
+    // Block sandbox-escape primitives including unicode escapes, computed properties, comment-split import, Object/Reflect
+    assert match rrec_verify_source_sandbox("eval('1')") { .Err(_) => true, .Ok(_) => false }
+    assert match rrec_verify_source_sandbox("\\u0065val('1')") { .Err(_) => true, .Ok(_) => false }
+    assert match rrec_verify_source_sandbox("ev\\u{61}l('1')") { .Err(_) => true, .Ok(_) => false }
+    assert match rrec_verify_source_sandbox("obj[\"ev\" + \"al\"]('1')") { .Err(_) => true, .Ok(_) => false }
+    assert match rrec_verify_source_sandbox("const x = process.env") { .Err(_) => true, .Ok(_) => false }
+    assert match rrec_verify_source_sandbox("require('fs')") { .Err(_) => true, .Ok(_) => false }
+    assert match rrec_verify_source_sandbox("x.__proto__.polluted = 1") { .Err(_) => true, .Ok(_) => false }
+    assert match rrec_verify_source_sandbox("import ('./evil.js')") { .Err(_) => true, .Ok(_) => false }
+    assert match rrec_verify_source_sandbox("import/*c*/('./evil.js')") { .Err(_) => true, .Ok(_) => false }
+    assert match rrec_verify_source_sandbox("import fs from 'fs'") { .Err(_) => true, .Ok(_) => false }
+    assert match rrec_verify_source_sandbox("export { a } from './evil.js'") { .Err(_) => true, .Ok(_) => false }
+    assert match rrec_verify_source_sandbox("Object.getPrototypeOf(() => {})") { .Err(_) => true, .Ok(_) => false }
+    assert match rrec_verify_source_sandbox("Reflect.apply(fn, null, [])") { .Err(_) => true, .Ok(_) => false }
+    assert match rrec_verify_source_sandbox("new Function('return 1')") { .Err(_) => true, .Ok(_) => false }
+    assert match rrec_compile_plan("my-app", good, dc, 99999999u64, 65536u64) { .Err(_) => true, .Ok(_) => false }
+}

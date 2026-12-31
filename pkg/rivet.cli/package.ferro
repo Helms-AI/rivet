@@ -1,0 +1,14 @@
+/// `dev.rivet.cli`: clean-room typed CLI dispatcher with `schema_version: 1` `--json`
+/// (`@ferro/dev-rivet-cli@1`).
+Package {
+    name: "dev.rivet.cli"
+    src: "."
+    version: "0.2.0"
+    caps: []
+    deps: [
+        Dep { name: "dev.rivet.model" },
+        Dep { name: "dev.rivet.lock" },
+        Dep { name: "dev.rivet.store" },
+        Dep { name: "dev.rivet.recipe" }
+    ]
+}

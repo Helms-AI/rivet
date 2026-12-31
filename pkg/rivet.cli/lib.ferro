@@ -1,0 +1,271 @@
+// Rivet CLI (clean-room) — deterministic schema_version: 1 JSON diagnostics & hardened secret redaction.
+namespace dev.rivet.cli;
+
+pub fn rcli_contract_id() -> str { "@ferro/dev-rivet-cli@1" }
+pub fn rcli_max_cmd_bytes() -> u64 { 64u64 }
+pub fn rcli_max_target_bytes() -> u64 { 1024u64 }
+
+pub struct RcliResponse {
+    pub exit_code: u8,
+    pub json: str,
+}
+
+priv fn rcli_hex_u8(mut out: str, c: u8) {
+    let hex: str = "0123456789abcdef"
+    out.push("\\u00")
+    out.push_byte(hex.byte((c.to_u64() >> 4u64) & 15u64))
+    out.push_byte(hex.byte(c.to_u64() & 15u64))
+}
+
+priv fn rcli_json_quote(s: str) -> str {
+    let out: str = "\""
+    let i: u64 = 0u64
+    let n: u64 = s.len()
+    while i < n {
+        let c: u8 = s.byte(i)
+        if c == 34u8 { out.push("\\\"") }
+        else if c == 92u8 { out.push("\\\\") }
+        else if c == 8u8 { out.push("\\b") }
+        else if c == 12u8 { out.push("\\f") }
+        else if c == 10u8 { out.push("\\n") }
+        else if c == 13u8 { out.push("\\r") }
+        else if c == 9u8 { out.push("\\t") }
+        else if c < 0x20u8 || c == 0x7fu8 {
+            rcli_hex_u8(mut out, c)
+        } else if c < 0x80u8 {
+            out.push_byte(c)
+        } else if c == 0xc2u8 && i + 1u64 < n && s.byte(i + 1u64) >= 0x80u8 && s.byte(i + 1u64) <= 0x9fu8 {
+            // Escape C1 controls U+0080..U+009F
+            rcli_hex_u8(mut out, s.byte(i + 1u64))
+            i = i + 2u64
+            continue
+        } else if c == 0xe2u8 && i + 2u64 < n && s.byte(i + 1u64) == 0x80u8 && (s.byte(i + 2u64) == 0xa8u8 || s.byte(i + 2u64) == 0xa9u8) {
+            if s.byte(i + 2u64) == 0xa8u8 { out.push("\\u2028") } else { out.push("\\u2029") }
+            i = i + 3u64
+            continue
+        } else if c >= 0xc2u8 && c <= 0xdfu8 && i + 1u64 < n && (s.byte(i + 1u64) & 0xc0u8) == 0x80u8 {
+            out.push_byte(c)
+            out.push_byte(s.byte(i + 1u64))
+            i = i + 2u64
+            continue
+        } else if c >= 0xe0u8 && c <= 0xefu8 && i + 2u64 < n && (s.byte(i + 1u64) & 0xc0u8) == 0x80u8 && (s.byte(i + 2u64) & 0xc0u8) == 0x80u8 {
+            out.push_byte(c)
+            out.push_byte(s.byte(i + 1u64))
+            out.push_byte(s.byte(i + 2u64))
+            i = i + 3u64
+            continue
+        } else if c >= 0xf0u8 && c <= 0xf4u8 && i + 3u64 < n && (s.byte(i + 1u64) & 0xc0u8) == 0x80u8 && (s.byte(i + 2u64) & 0xc0u8) == 0x80u8 && (s.byte(i + 3u64) & 0xc0u8) == 0x80u8 {
+            out.push_byte(c)
+            out.push_byte(s.byte(i + 1u64))
+            out.push_byte(s.byte(i + 2u64))
+            out.push_byte(s.byte(i + 3u64))
+            i = i + 4u64
+            continue
+        } else {
+            out.push("\\ufffd")
+        }
+        i = i + 1u64
+    }
+    out.push("\"")
+    out
+}
+
+priv fn rcli_ascii_lower(c: u8) -> u8 {
+    if c >= 65u8 && c <= 90u8 { c + 32u8 } else { c }
+}
+
+priv fn rcli_is_ident_char(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8) || c == 95u8
+}
+
+priv fn rcli_is_ws_or_sep(c: u8) -> bool {
+    c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 || c == 11u8 || c == 12u8 || c == 61u8 || c == 58u8
+}
+
+priv fn rcli_is_token_stop(c: u8) -> bool {
+    c <= 0x20u8 || c == 34u8 || c == 39u8 || c == 44u8 || c == 59u8 || c == 41u8 || c == 93u8 || c == 125u8
+}
+
+priv fn rcli_match_ci_at(s: str, pos: u64, lit: str) -> bool {
+    if pos + lit.len() > s.len() { return false }
+    let k: u64 = 0u64
+    while k < lit.len() {
+        if rcli_ascii_lower(s.byte(pos + k)) != lit.byte(k) { return false }
+        k = k + 1u64
+    }
+    true
+}
+
+priv fn rcli_match_exact_at(s: str, pos: u64, lit: str) -> bool {
+    if pos + lit.len() > s.len() { return false }
+    let k: u64 = 0u64
+    while k < lit.len() {
+        if s.byte(pos + k) != lit.byte(k) { return false }
+        k = k + 1u64
+    }
+    true
+}
+
+priv fn rcli_consume_secret(s: str, pos: u64) -> u64 {
+    let n: u64 = s.len()
+    let i: u64 = pos
+    if i >= n { return i }
+    // Handle quoted values (including \" escaped quote)
+    if s.byte(i) == 34u8 || s.byte(i) == 39u8 {
+        let q: u8 = s.byte(i)
+        i = i + 1u64
+        while i < n && s.byte(i) != q {
+            if s.byte(i) == 92u8 && i + 1u64 < n { i = i + 2u64 } else { i = i + 1u64 }
+        }
+        if i < n && s.byte(i) == q { i = i + 1u64 }
+        return i
+    }
+    if s.byte(i) == 92u8 && i + 1u64 < n && (s.byte(i + 1u64) == 34u8 || s.byte(i + 1u64) == 39u8) {
+        let q: u8 = s.byte(i + 1u64)
+        i = i + 2u64
+        while i < n {
+            if s.byte(i) == 92u8 && i + 1u64 < n && s.byte(i + 1u64) == q {
+                i = i + 2u64
+                break
+            }
+            i = i + 1u64
+        }
+        return i
+    }
+    while i < n && !rcli_is_token_stop(s.byte(i)) { i = i + 1u64 }
+    i
+}
+
+pub fn rcli_redact_secrets(s: str) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    let n: u64 = s.len()
+    while i < n {
+        let left_bound: bool = i == 0u64 || !rcli_is_ident_char(s.byte(i - 1u64))
+        if left_bound {
+            // GitHub token prefixes
+            let is_gh: bool = rcli_match_exact_at(s, i, "ghp_")
+                || rcli_match_exact_at(s, i, "gho_")
+                || rcli_match_exact_at(s, i, "ghu_")
+                || rcli_match_exact_at(s, i, "ghs_")
+                || rcli_match_exact_at(s, i, "ghr_")
+                || rcli_match_exact_at(s, i, "github_pat_")
+            if is_gh {
+                out.push("[REDACTED]")
+                i = rcli_consume_secret(s, i)
+                continue
+            }
+            // Auth header schemes: bearer, basic, token
+            let slen: u64 = 0u64
+            if rcli_match_ci_at(s, i, "bearer") { slen = 6u64 }
+            else if rcli_match_ci_at(s, i, "basic") { slen = 5u64 }
+            else if rcli_match_ci_at(s, i, "token") { slen = 5u64 }
+            if slen > 0u64 {
+                let after: u64 = i + slen
+                let is_sep: bool = after < n && rcli_is_ws_or_sep(s.byte(after))
+                let is_nbsp: bool = after + 1u64 < n && s.byte(after) == 0xc2u8 && s.byte(after + 1u64) == 0xa0u8
+                let is_pct20: bool = after + 2u64 < n && s.byte(after) == 37u8 && s.byte(after + 1u64) == 50u8 && s.byte(after + 2u64) == 48u8
+                if is_sep || is_nbsp || is_pct20 {
+                    let kp: u64 = 0u64
+                    while kp < slen {
+                        out.push_byte(s.byte(i + kp))
+                        kp = kp + 1u64
+                    }
+                    i = after
+                    while i < n {
+                        if rcli_is_ws_or_sep(s.byte(i)) {
+                            out.push_byte(s.byte(i))
+                            i = i + 1u64
+                        } else if i + 1u64 < n && s.byte(i) == 0xc2u8 && s.byte(i + 1u64) == 0xa0u8 {
+                            out.push_byte(s.byte(i))
+                            out.push_byte(s.byte(i + 1u64))
+                            i = i + 2u64
+                        } else if i + 2u64 < n && s.byte(i) == 37u8 && s.byte(i + 1u64) == 50u8 && s.byte(i + 2u64) == 48u8 {
+                            out.push("%20")
+                            i = i + 3u64
+                        } else {
+                            break
+                        }
+                    }
+                    out.push("[REDACTED]")
+                    i = rcli_consume_secret(s, i)
+                    continue
+                }
+            }
+        }
+        out.push_byte(s.byte(i))
+        i = i + 1u64
+    }
+    out
+}
+
+pub fn rcli_dispatch_json(cmd: str, target: str) -> RcliResponse {
+    if cmd.len() > rcli_max_cmd_bytes() || target.len() > rcli_max_target_bytes() {
+        return RcliResponse {
+            exit_code: 2u8,
+            json: "{\"schema_version\":1,\"ok\":false,\"error\":\"argument length exceeds limit\"}",
+        }
+    }
+    let safe_cmd: str = rcli_redact_secrets(cmd)
+    let safe_t: str = rcli_redact_secrets(target)
+    if cmd == "run" || cmd == "install" || cmd == "update" || cmd == "search" {
+        if target.len() == 0u64 {
+            return RcliResponse {
+                exit_code: 2u8,
+                json: "{\"schema_version\":1,\"ok\":false,\"command\":${rcli_json_quote(safe_cmd)},\"error\":\"missing target argument\"}",
+            }
+        }
+        if cmd == "search" {
+            let cj: str = rcli_json_quote(safe_cmd)
+            let tj: str = rcli_json_quote(safe_t)
+            return RcliResponse {
+                exit_code: 0u8,
+                json: "{\"schema_version\":1,\"ok\":true,\"command\":${cj},\"target\":${tj}}",
+            }
+        }
+        if !rmod_is_valid_pkg_name(target) {
+            return RcliResponse {
+                exit_code: 2u8,
+                json: "{\"schema_version\":1,\"ok\":false,\"command\":${rcli_json_quote(safe_cmd)},\"error\":\"invalid package name\"}",
+            }
+        }
+        let cj: str = rcli_json_quote(safe_cmd)
+        let tj: str = rcli_json_quote(safe_t)
+        let rtj: str = rcli_json_quote(rrec_js_runtime_contract_id())
+        return RcliResponse {
+            exit_code: 0u8,
+            json: "{\"schema_version\":1,\"ok\":true,\"command\":${cj},\"target\":${tj},\"runtime\":${rtj}}",
+        }
+    }
+    RcliResponse {
+        exit_code: 1u8,
+        json: "{\"schema_version\":1,\"ok\":false,\"command\":${rcli_json_quote(safe_cmd)},\"error\":\"unknown command\"}",
+    }
+}
+
+test "rivet_cli_json_schema_commands_and_redaction" {
+    assert rcli_contract_id() == "@ferro/dev-rivet-cli@1"
+    let r1: RcliResponse = rcli_dispatch_json("install", "core.http")
+    assert r1.exit_code == 0u8 && r1.json.contains("\"schema_version\":1") && r1.json.contains("\"ok\":true") && r1.json.contains("@ferro/js-runtime@1")
+    let r2: RcliResponse = rcli_dispatch_json("run", "../evil")
+    assert r2.exit_code == 2u8 && r2.json.contains("\"ok\":false")
+    let r3: RcliResponse = rcli_dispatch_json("search", "Bearer tok_secret_123")
+    assert r3.exit_code == 0u8 && !r3.json.contains("tok_secret_123") && r3.json.contains("[REDACTED]") && !r3.json.contains("runtime")
+    let r4: RcliResponse = rcli_dispatch_json("ghp_cmdsecret999", "x")
+    assert r4.exit_code == 1u8 && !r4.json.contains("cmdsecret999") && r4.json.contains("[REDACTED]")
+    // Adversarial redaction vectors: newline, quoted, =, :, %20, boundary, gho_/github_pat_
+    let s1: str = rcli_redact_secrets("Bearer\ntok_nl")
+    assert !s1.contains("tok_nl") && s1.contains("[REDACTED]")
+    let s2: str = rcli_redact_secrets("Bearer \"tok_quoted_123\"")
+    assert !s2.contains("tok_quoted_123") && s2.contains("[REDACTED]")
+    let s3: str = rcli_redact_secrets("Bearer=tok_eq")
+    assert !s3.contains("tok_eq") && s3.contains("[REDACTED]")
+    let s4: str = rcli_redact_secrets("Bearer:tok_col")
+    assert !s4.contains("tok_col") && s4.contains("[REDACTED]")
+    let s5: str = rcli_redact_secrets("Bearer%20tok_pct")
+    assert !s5.contains("tok_pct") && s5.contains("[REDACTED]")
+    let s6: str = rcli_redact_secrets("highp_notsecret")
+    assert s6 == "highp_notsecret"
+    let s7: str = rcli_redact_secrets("gho_abc123; github_pat_xyz987")
+    assert !s7.contains("abc123") && !s7.contains("xyz987")
+}
