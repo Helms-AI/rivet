@@ -14,7 +14,7 @@ jobs:
   ferro:
     uses: Helms-AI/ferro-workflows/.github/workflows/ferro-ci-lib.yml@v1.4.0
     with:
-      ferro-version: "0.5.1"
+      ferro-version: "0.5.2"
       version-file: pkg/rivet/version.ferro
       pure-ferro-dirs: pkg
       workflows-ref: v1.4.0
