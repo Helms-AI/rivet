@@ -1,0 +1,407 @@
+// Rivet Model (clean-room) — SemVer 2.0, version range matcher, package manifest & Kahn topo sort.
+namespace dev.rivet.model;
+
+pub fn rmod_contract_id() -> str { "@ferro/dev-rivet-model@1" }
+
+pub struct RmodSemVer {
+    pub major: u64,
+    pub minor: u64,
+    pub patch: u64,
+    pub pre: str,
+}
+
+pub struct RmodDep {
+    pub name: str,
+    pub range: str,
+}
+
+pub struct RmodManifest {
+    pub name: str,
+    pub version: RmodSemVer,
+    pub deps: Vec<RmodDep>,
+}
+
+priv fn rmod_slice(s: str, a: u64, b: u64) -> str {
+    let out: str = ""
+    let i: u64 = a
+    while i < b {
+        out.push_byte(s.byte(i))
+        i = i + 1u64
+    }
+    out
+}
+
+priv fn rmod_is_alnum_dash(c: u8) -> bool {
+    (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 45u8
+}
+
+priv fn rmod_is_all_digits(s: str) -> bool {
+    if s.len() == 0u64 { return false }
+    let i: u64 = 0u64
+    while i < s.len() {
+        let c: u8 = s.byte(i)
+        if c < 48u8 || c > 57u8 { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn rmod_parse_u64(s: str) -> Result<u64, str> {
+    if s.len() == 0u64 || s.len() > 20u64 { return Result<u64, str>.Err("model: invalid numeric component") }
+    if s.len() > 1u64 && s.byte(0u64) == 48u8 { return Result<u64, str>.Err("model: leading zero in SemVer") }
+    let max_u: u64 = 0xffffffffffffffffu64
+    let v: u64 = 0u64
+    let i: u64 = 0u64
+    while i < s.len() {
+        let c: u8 = s.byte(i)
+        if c < 48u8 || c > 57u8 { return Result<u64, str>.Err("model: non-digit in SemVer") }
+        let d: u64 = (c - 48u8).to_u64()
+        if v > (max_u - d) / 10u64 { return Result<u64, str>.Err("model: SemVer numeric overflow") }
+        v = v * 10u64 + d
+        i = i + 1u64
+    }
+    Result<u64, str>.Ok(v)
+}
+
+priv fn rmod_cmp_str(a: str, b: str) -> i32 {
+    let min_l: u64 = if a.len() < b.len() { a.len() } else { b.len() }
+    let i: u64 = 0u64
+    while i < min_l {
+        let ca: u8 = a.byte(i)
+        let cb: u8 = b.byte(i)
+        if ca != cb { return if ca < cb { -1i32 } else { 1i32 } }
+        i = i + 1u64
+    }
+    if a.len() < b.len() { -1i32 } else if a.len() > b.len() { 1i32 } else { 0i32 }
+}
+
+priv fn rmod_split_dots(s: str) -> Vec<str> {
+    let parts: Vec<str> = Vec.new()
+    let p: u64 = 0u64
+    let start: u64 = 0u64
+    while p <= s.len() {
+        if p == s.len() || s.byte(p) == 46u8 {
+            parts.push(rmod_slice(s, start, p))
+            start = p + 1u64
+        }
+        p = p + 1u64
+    }
+    parts
+}
+
+priv fn rmod_validate_dot_idents(s: str, reject_leading_zero_num: bool) -> Result<bool, str> {
+    if s.len() == 0u64 { return Result<bool, str>.Err("model: empty SemVer metadata/prerelease") }
+    let idents: Vec<str> = rmod_split_dots(s)
+    let i: u64 = 0u64
+    while i < idents.len() {
+        let id: str = idents[i]
+        if id.len() == 0u64 { return Result<bool, str>.Err("model: empty dot-separated SemVer identifier") }
+        let k: u64 = 0u64
+        while k < id.len() {
+            if !rmod_is_alnum_dash(id.byte(k)) {
+                return Result<bool, str>.Err("model: invalid character in SemVer identifier")
+            }
+            k = k + 1u64
+        }
+        if reject_leading_zero_num && rmod_is_all_digits(id) && id.len() > 1u64 && id.byte(0u64) == 48u8 {
+            return Result<bool, str>.Err("model: leading zero in numeric SemVer prerelease identifier")
+        }
+        i = i + 1u64
+    }
+    Result<bool, str>.Ok(true)
+}
+
+pub fn rmod_is_valid_pkg_name(name: str) -> bool {
+    let n: u64 = name.len()
+    if n == 0u64 || n > 64u64 { return false }
+    let c0: u8 = name.byte(0u64)
+    if !(c0 >= 97u8 && c0 <= 122u8) { return false }
+    if name.byte(n - 1u64) == 46u8 { return false }
+    let prev_dot: bool = false
+    let i: u64 = 1u64
+    while i < n {
+        let c: u8 = name.byte(i)
+        let ok: bool = (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8) || c == 45u8 || c == 95u8 || c == 46u8
+        if !ok { return false }
+        if c == 46u8 {
+            if prev_dot { return false }
+            prev_dot = true
+        } else {
+            prev_dot = false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+pub fn rmod_parse_semver(raw: str) -> Result<RmodSemVer, str> {
+    if raw.len() == 0u64 || raw.len() > 256u64 {
+        return Result<RmodSemVer, str>.Err("model: SemVer length out of bounds")
+    }
+    let core_end: u64 = raw.len()
+    let plus_pos: u64 = raw.len()
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let c: u8 = raw.byte(i)
+        if c < 0x21u8 || c >= 0x7fu8 {
+            return Result<RmodSemVer, str>.Err("model: control or non-ASCII char in SemVer")
+        }
+        if c == 43u8 {
+            plus_pos = i
+            core_end = i
+            break
+        }
+        i = i + 1u64
+    }
+    // SemVer 2.0 section 10: validate +build metadata strictly (reject empty, .., second +, invalid bytes)
+    if plus_pos < raw.len() {
+        let build: str = rmod_slice(raw, plus_pos + 1u64, raw.len())
+        let _bok: bool = match rmod_validate_dot_idents(build, false) {
+            .Ok(b) => b,
+            .Err(e) => return Result<RmodSemVer, str>.Err(e),
+        }
+    }
+    let dash_pos: u64 = core_end
+    let j: u64 = 0u64
+    while j < core_end {
+        if raw.byte(j) == 45u8 {
+            dash_pos = j
+            break
+        }
+        j = j + 1u64
+    }
+    let pre: str = if dash_pos < core_end { rmod_slice(raw, dash_pos + 1u64, core_end) } else { "" }
+    if dash_pos < core_end {
+        let _pok: bool = match rmod_validate_dot_idents(pre, true) {
+            .Ok(b) => b,
+            .Err(e) => return Result<RmodSemVer, str>.Err(e),
+        }
+    }
+    let base: str = rmod_slice(raw, 0u64, dash_pos)
+    let parts: Vec<str> = rmod_split_dots(base)
+    if parts.len() != 3u64 { return Result<RmodSemVer, str>.Err("model: SemVer requires major.minor.patch") }
+    let maj: u64 = match rmod_parse_u64(parts[0]) { .Ok(v) => v, .Err(e) => return Result<RmodSemVer, str>.Err(e) }
+    let min: u64 = match rmod_parse_u64(parts[1]) { .Ok(v) => v, .Err(e) => return Result<RmodSemVer, str>.Err(e) }
+    let pat: u64 = match rmod_parse_u64(parts[2]) { .Ok(v) => v, .Err(e) => return Result<RmodSemVer, str>.Err(e) }
+    Result<RmodSemVer, str>.Ok(RmodSemVer { major: maj, minor: min, patch: pat, pre: pre })
+}
+
+// SemVer 2.0 section 11.4 identifier-by-identifier prerelease precedence.
+priv fn rmod_cmp_pre(a: str, b: str) -> i32 {
+    if a.len() == 0u64 && b.len() == 0u64 { return 0i32 }
+    if a.len() == 0u64 { return 1i32 }
+    if b.len() == 0u64 { return -1i32 }
+    let pa: Vec<str> = rmod_split_dots(a)
+    let pb: Vec<str> = rmod_split_dots(b)
+    let min_n: u64 = if pa.len() < pb.len() { pa.len() } else { pb.len() }
+    let i: u64 = 0u64
+    while i < min_n {
+        let ia: str = pa[i]
+        let ib: str = pb[i]
+        let na: bool = rmod_is_all_digits(ia)
+        let nb: bool = rmod_is_all_digits(ib)
+        if na && nb {
+            if ia.len() != ib.len() { return if ia.len() < ib.len() { -1i32 } else { 1i32 } }
+            let c: i32 = rmod_cmp_str(ia, ib)
+            if c != 0i32 { return c }
+        } else if na && !nb {
+            return -1i32
+        } else if !na && nb {
+            return 1i32
+        } else {
+            let c: i32 = rmod_cmp_str(ia, ib)
+            if c != 0i32 { return c }
+        }
+        i = i + 1u64
+    }
+    if pa.len() < pb.len() { -1i32 } else if pa.len() > pb.len() { 1i32 } else { 0i32 }
+}
+
+pub fn rmod_cmp_semver(a: RmodSemVer, b: RmodSemVer) -> i32 {
+    if a.major != b.major { return if a.major < b.major { -1i32 } else { 1i32 } }
+    if a.minor != b.minor { return if a.minor < b.minor { -1i32 } else { 1i32 } }
+    if a.patch != b.patch { return if a.patch < b.patch { -1i32 } else { 1i32 } }
+    rmod_cmp_pre(a.pre, b.pre)
+}
+
+priv fn rmod_pre_eligible(ver: RmodSemVer, req: RmodSemVer) -> bool {
+    if ver.pre.len() == 0u64 { return true }
+    req.pre.len() > 0u64 && ver.major == req.major && ver.minor == req.minor && ver.patch == req.patch
+}
+
+pub fn rmod_satisfies_range(ver: RmodSemVer, range: str) -> Result<bool, str> {
+    if range.len() == 0u64 { return Result<bool, str>.Err("model: empty range") }
+    if range.byte(0u64) == 61u8 { // =x.y.z
+        let r: RmodSemVer = match rmod_parse_semver(rmod_slice(range, 1u64, range.len())) { .Ok(v) => v, .Err(e) => return Result<bool, str>.Err(e) }
+        return Result<bool, str>.Ok(rmod_cmp_semver(ver, r) == 0i32)
+    }
+    if range.byte(0u64) == 94u8 { // ^x.y.z
+        let r: RmodSemVer = match rmod_parse_semver(rmod_slice(range, 1u64, range.len())) { .Ok(v) => v, .Err(e) => return Result<bool, str>.Err(e) }
+        if !rmod_pre_eligible(ver, r) { return Result<bool, str>.Ok(false) }
+        if rmod_cmp_semver(ver, r) < 0i32 { return Result<bool, str>.Ok(false) }
+        if r.major > 0u64 { return Result<bool, str>.Ok(ver.major == r.major) }
+        if r.minor > 0u64 { return Result<bool, str>.Ok(ver.major == 0u64 && ver.minor == r.minor) }
+        return Result<bool, str>.Ok(ver.major == 0u64 && ver.minor == 0u64 && ver.patch == r.patch)
+    }
+    if range.len() >= 2u64 && range.byte(0u64) == 62u8 && range.byte(1u64) == 61u8 { // >=x.y.z
+        let r: RmodSemVer = match rmod_parse_semver(rmod_slice(range, 2u64, range.len())) { .Ok(v) => v, .Err(e) => return Result<bool, str>.Err(e) }
+        if !rmod_pre_eligible(ver, r) { return Result<bool, str>.Ok(false) }
+        return Result<bool, str>.Ok(rmod_cmp_semver(ver, r) >= 0i32)
+    }
+    if range.byte(0u64) == 60u8 { // <x.y.z
+        let r: RmodSemVer = match rmod_parse_semver(rmod_slice(range, 1u64, range.len())) { .Ok(v) => v, .Err(e) => return Result<bool, str>.Err(e) }
+        if !rmod_pre_eligible(ver, r) { return Result<bool, str>.Ok(false) }
+        return Result<bool, str>.Ok(rmod_cmp_semver(ver, r) < 0i32)
+    }
+    Result<bool, str>.Err("model: unsupported range operator")
+}
+
+priv fn rmod_find_node(nodes: Vec<str>, target: str) -> i64 {
+    let i: u64 = 0u64
+    while i < nodes.len() {
+        if nodes[i] == target { return i.to_i64() }
+        i = i + 1u64
+    }
+    -1i64
+}
+
+// Lexicographically deterministic Kahn topological sort; rejects duplicate nodes, missing deps, self-edges, and cycles.
+pub fn rmod_topo_sort(nodes: Vec<str>, edge_from: Vec<str>, edge_to: Vec<str>) -> Result<Vec<str>, str> {
+    let n: u64 = nodes.len()
+    if edge_from.len() != edge_to.len() { return Result<Vec<str>, str>.Err("model: edge length mismatch") }
+    let ni: u64 = 0u64
+    while ni < n {
+        let nj: u64 = ni + 1u64
+        while nj < n {
+            if nodes[ni] == nodes[nj] {
+                return Result<Vec<str>, str>.Err("model: duplicate node in dependency graph")
+            }
+            nj = nj + 1u64
+        }
+        ni = ni + 1u64
+    }
+    let indeg: Vec<u64> = Vec.new()
+    let i: u64 = 0u64
+    while i < n {
+        indeg.push(0u64)
+        i = i + 1u64
+    }
+    let ei: u64 = 0u64
+    while ei < edge_from.len() {
+        let u: i64 = rmod_find_node(nodes, edge_from[ei])
+        let v: i64 = rmod_find_node(nodes, edge_to[ei])
+        if u < 0i64 || v < 0i64 { return Result<Vec<str>, str>.Err("model: unknown package in graph") }
+        if u == v { return Result<Vec<str>, str>.Err("model: self-cycle detected") }
+        indeg[v.to_u64()] = indeg[v.to_u64()] + 1u64
+        ei = ei + 1u64
+    }
+    let done: Vec<bool> = Vec.new()
+    let di: u64 = 0u64
+    while di < n {
+        done.push(false)
+        di = di + 1u64
+    }
+    let order: Vec<str> = Vec.new()
+    let step: u64 = 0u64
+    while step < n {
+        let pick: i64 = -1i64
+        let k: u64 = 0u64
+        while k < n {
+            if !done[k] && indeg[k] == 0u64 {
+                if pick < 0i64 || rmod_cmp_str(nodes[k], nodes[pick.to_u64()]) < 0i32 {
+                    pick = k.to_i64()
+                }
+            }
+            k = k + 1u64
+        }
+        if pick < 0i64 { return Result<Vec<str>, str>.Err("model: dependency cycle detected") }
+        let pu: u64 = pick.to_u64()
+        done[pu] = true
+        order.push(nodes[pu])
+        let ej: u64 = 0u64
+        while ej < edge_from.len() {
+            if edge_from[ej] == nodes[pu] {
+                let tv: i64 = rmod_find_node(nodes, edge_to[ej])
+                if indeg[tv.to_u64()] == 0u64 { return Result<Vec<str>, str>.Err("model: graph indegree invariant violated") }
+                indeg[tv.to_u64()] = indeg[tv.to_u64()] - 1u64
+            }
+            ej = ej + 1u64
+        }
+        step = step + 1u64
+    }
+    Result<Vec<str>, str>.Ok(order)
+}
+
+test "rivet_model_semver_ranges_and_topo_cycle" {
+    assert rmod_contract_id() == "@ferro/dev-rivet-model@1"
+    assert rmod_is_valid_pkg_name("core.http-1") && !rmod_is_valid_pkg_name("../evil") && !rmod_is_valid_pkg_name("Bad")
+    assert !rmod_is_valid_pkg_name("a..b") && !rmod_is_valid_pkg_name("a.")
+    let v1: RmodSemVer = match rmod_parse_semver("1.2.3-alpha") { .Ok(v) => v, .Err(_) => RmodSemVer { major: 0u64, minor: 0u64, patch: 0u64, pre: "" } }
+    let v2: RmodSemVer = match rmod_parse_semver("1.2.3") { .Ok(v) => v, .Err(_) => RmodSemVer { major: 0u64, minor: 0u64, patch: 0u64, pre: "" } }
+    assert rmod_cmp_semver(v1, v2) < 0i32
+    assert match rmod_parse_semver("01.2.3") { .Err(_) => true, .Ok(_) => false }
+    // +build metadata validation (SemVer 2.0 §10)
+    assert match rmod_parse_semver("1.2.3+build.1") { .Ok(v) => v.major == 1u64, .Err(_) => false }
+    assert match rmod_parse_semver("1.2.3+") { .Err(_) => true, .Ok(_) => false }
+    assert match rmod_parse_semver("1.2.3+a..b") { .Err(_) => true, .Ok(_) => false }
+    assert match rmod_parse_semver("1.2.3+x\npkg evil 0.0.1") { .Err(_) => true, .Ok(_) => false }
+    assert match rmod_parse_semver("1.2.3+a+b") { .Err(_) => true, .Ok(_) => false }
+    // Prerelease validation (§9)
+    assert match rmod_parse_semver("1.2.3-01") { .Err(_) => true, .Ok(_) => false }
+    assert match rmod_parse_semver("1.2.3-alpha..1") { .Err(_) => true, .Ok(_) => false }
+    assert match rmod_parse_semver("1.2.3-alpha.") { .Err(_) => true, .Ok(_) => false }
+    // Prerelease precedence (§11.4)
+    let pa2: RmodSemVer = match rmod_parse_semver("1.0.0-alpha.2") { .Ok(v) => v, .Err(_) => v2 }
+    let pa10: RmodSemVer = match rmod_parse_semver("1.0.0-alpha.10") { .Ok(v) => v, .Err(_) => v2 }
+    assert rmod_cmp_semver(pa2, pa10) < 0i32
+    let p9: RmodSemVer = match rmod_parse_semver("1.0.0-9") { .Ok(v) => v, .Err(_) => v2 }
+    let p1a: RmodSemVer = match rmod_parse_semver("1.0.0-1a") { .Ok(v) => v, .Err(_) => v2 }
+    assert rmod_cmp_semver(p9, p1a) < 0i32
+    let p0: RmodSemVer = match rmod_parse_semver("1.0.0-0") { .Ok(v) => v, .Err(_) => v2 }
+    let pdash: RmodSemVer = match rmod_parse_semver("1.0.0--") { .Ok(v) => v, .Err(_) => v2 }
+    assert rmod_cmp_semver(p0, pdash) < 0i32
+    let pah: RmodSemVer = match rmod_parse_semver("1.0.0-alpha-1") { .Ok(v) => v, .Err(_) => v2 }
+    let pad: RmodSemVer = match rmod_parse_semver("1.0.0-alpha.1") { .Ok(v) => v, .Err(_) => v2 }
+    assert rmod_cmp_semver(pad, pah) < 0i32
+    // Range matcher rejects unrequested prereleases
+    assert match rmod_satisfies_range(v2, "^1.2.0") { .Ok(b) => b, .Err(_) => false }
+    assert match rmod_satisfies_range(v2, "^2.0.0") { .Ok(b) => !b, .Err(_) => false }
+    let vp: RmodSemVer = match rmod_parse_semver("1.3.0-alpha.1") { .Ok(v) => v, .Err(_) => v2 }
+    assert match rmod_satisfies_range(vp, "^1.2.0") { .Ok(b) => !b, .Err(_) => false }
+    assert match rmod_satisfies_range(vp, "<2.0.0") { .Ok(b) => !b, .Err(_) => false }
+    assert match rmod_satisfies_range(vp, "^1.3.0-alpha.0") { .Ok(b) => b, .Err(_) => false }
+    let v0: RmodSemVer = match rmod_parse_semver("0.2.5") { .Ok(v) => v, .Err(_) => v2 }
+    assert match rmod_satisfies_range(v0, "^0.2.0") { .Ok(b) => b, .Err(_) => false }
+    assert match rmod_satisfies_range(v0, "^0.3.0") { .Ok(b) => !b, .Err(_) => false }
+    // Topo sort, lex tie-break, duplicate node rejection, self-cycle, & cycle detection
+    let ns: Vec<str> = Vec.new()
+    ns.push("app")
+    ns.push("lib")
+    ns.push("core")
+    let ef: Vec<str> = Vec.new()
+    ef.push("core")
+    ef.push("lib")
+    let et: Vec<str> = Vec.new()
+    et.push("lib")
+    et.push("app")
+    let ord: Vec<str> = match rmod_topo_sort(ns, ef, et) { .Ok(o) => o, .Err(_) => Vec.new() }
+    assert ord.len() == 3u64 && ord[0] == "core" && ord[1] == "lib" && ord[2] == "app"
+    let cf: Vec<str> = Vec.new()
+    cf.push("app")
+    cf.push("lib")
+    let ct: Vec<str> = Vec.new()
+    ct.push("lib")
+    ct.push("app")
+    assert match rmod_topo_sort(ns, cf, ct) { .Err(_) => true, .Ok(_) => false }
+    let dup: Vec<str> = Vec.new()
+    dup.push("a")
+    dup.push("a")
+    let df: Vec<str> = Vec.new()
+    df.push("a")
+    let dt: Vec<str> = Vec.new()
+    dt.push("a")
+    assert match rmod_topo_sort(dup, df, dt) { .Err(_) => true, .Ok(_) => false }
+    let self_ns: Vec<str> = Vec.new()
+    self_ns.push("a")
+    assert match rmod_topo_sort(self_ns, df, dt) { .Err(_) => true, .Ok(_) => false }
+}

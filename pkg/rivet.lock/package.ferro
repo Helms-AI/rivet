@@ -1,0 +1,11 @@
+/// `dev.rivet.lock`: clean-room canonical lockfile (`schema_version: 1`) w/ SHA-256 pinning
+/// (`@ferro/dev-rivet-lock@1`).
+Package {
+    name: "dev.rivet.lock"
+    src: "."
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "dev.rivet.model" }
+    ]
+}

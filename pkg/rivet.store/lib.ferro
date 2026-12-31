@@ -1,0 +1,192 @@
+// Rivet Store (clean-room) — immutable SHA-256 CAS, shared HTTPS URL allowlist & default-deny extract validator.
+namespace dev.rivet.store;
+
+pub fn rstr_contract_id() -> str { "@ferro/dev-rivet-store@1" }
+pub fn rstr_entry_file() -> u8 { 0u8 }
+pub fn rstr_entry_dir() -> u8 { 1u8 }
+
+pub fn rstr_ct_eq_hex64(a: str, b: str) -> bool {
+    if !rlck_is_valid_sha256(a) || !rlck_is_valid_sha256(b) { return false }
+    let diff: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 64u64 {
+        diff = diff | (a.byte(i).to_u64() ^ b.byte(i).to_u64())
+        i = i + 1u64
+    }
+    diff == 0u64
+}
+
+pub fn rstr_sha256_bytes_hex(data: [u8]) -> str {
+    let d: [u8; 32] = std.hash.sha256(data)
+    let lut: str = "0123456789abcdef"
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < 32u64 {
+        let b: u64 = d[i].to_u64()
+        out.push_byte(lut.byte(b >> 4u64))
+        out.push_byte(lut.byte(b & 15u64))
+        i = i + 1u64
+    }
+    out
+}
+
+pub fn rstr_verify_archive_sha256(archive: [u8], expected_sha256: str) -> Result<bool, str> {
+    if !rlck_is_valid_sha256(expected_sha256) {
+        return Result<bool, str>.Err("store: invalid or zero expected digest")
+    }
+    let actual: str = rstr_sha256_bytes_hex(archive)
+    if !rstr_ct_eq_hex64(actual, expected_sha256) {
+        return Result<bool, str>.Err("store: SHA-256 digest mismatch")
+    }
+    Result<bool, str>.Ok(true)
+}
+
+priv fn rstr_validate_root(root: str) -> Result<bool, str> {
+    let n: u64 = root.len()
+    if n == 0u64 || n > 256u64 { return Result<bool, str>.Err("store: invalid root length") }
+    if root.byte(n - 1u64) == 47u8 { return Result<bool, str>.Err("store: trailing slash forbidden in store root") }
+    let start: u64 = if root.byte(0u64) == 47u8 { 1u64 } else { 0u64 }
+    let i: u64 = start
+    let seg_start: u64 = start
+    while i <= n {
+        if i == n || root.byte(i) == 47u8 {
+            let slen: u64 = i - seg_start
+            if slen == 0u64 { return Result<bool, str>.Err("store: empty segment in store root") }
+            if slen == 1u64 && root.byte(seg_start) == 46u8 { return Result<bool, str>.Err("store: '.' in store root") }
+            if slen == 2u64 && root.byte(seg_start) == 46u8 && root.byte(seg_start + 1u64) == 46u8 {
+                return Result<bool, str>.Err("store: '..' traversal in store root")
+            }
+            seg_start = i + 1u64
+        } else {
+            let c: u8 = root.byte(i)
+            if c < 0x20u8 || c >= 0x7fu8 || c == 92u8 {
+                return Result<bool, str>.Err("store: unsafe byte in store root")
+            }
+        }
+        i = i + 1u64
+    }
+    Result<bool, str>.Ok(true)
+}
+
+pub fn rstr_object_path(store_root: str, sha256: str) -> Result<str, str> {
+    let _rok: bool = match rstr_validate_root(store_root) {
+        .Ok(b) => b,
+        .Err(e) => return Result<str, str>.Err(e),
+    }
+    if !rlck_is_valid_sha256(sha256) {
+        return Result<str, str>.Err("store: invalid digest")
+    }
+    Result<str, str>.Ok("${store_root}/objects/${sha256}")
+}
+
+pub fn rstr_validate_fetch_url(url: str) -> Result<bool, str> {
+    rlck_validate_fetch_url(url)
+}
+
+priv fn rstr_ascii_upper(c: u8) -> u8 {
+    if c >= 97u8 && c <= 122u8 { c - 32u8 } else { c }
+}
+
+priv fn rstr_is_windows_reserved(seg: str) -> bool {
+    // Strip optional extension starting at first '.'
+    let stem: str = ""
+    let i: u64 = 0u64
+    while i < seg.len() && seg.byte(i) != 46u8 {
+        stem.push_byte(rstr_ascii_upper(seg.byte(i)))
+        i = i + 1u64
+    }
+    if stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" { return true }
+    if stem.len() == 4u64 {
+        let d: u8 = stem.byte(3u64)
+        if d >= 49u8 && d <= 57u8 {
+            let p3: str = ""
+            p3.push_byte(stem.byte(0u64))
+            p3.push_byte(stem.byte(1u64))
+            p3.push_byte(stem.byte(2u64))
+            if p3 == "COM" || p3 == "LPT" { return true }
+        }
+    }
+    false
+}
+
+// Default-deny extract validator: allows only regular file (0) and directory (1);
+// rejects symlinks, hardlinks, FIFOs, devices, sockets, PAX/GNU meta headers, traversal, non-ASCII,
+// trailing dot/space, Windows reserved names, drive prefixes, and paths > 256 B.
+pub fn rstr_validate_extract_entry_kind(rel_path: str, entry_kind: u8) -> Result<bool, str> {
+    if entry_kind != rstr_entry_file() && entry_kind != rstr_entry_dir() {
+        return Result<bool, str>.Err("store: only regular files and directories allowed during extraction")
+    }
+    let n: u64 = rel_path.len()
+    if n == 0u64 || n > 256u64 { return Result<bool, str>.Err("store: extract path length out of bounds") }
+    if rel_path.byte(0u64) == 47u8 || rel_path.byte(n - 1u64) == 47u8 {
+        return Result<bool, str>.Err("store: absolute or trailing-slash extract path")
+    }
+    let i: u64 = 0u64
+    let seg_start: u64 = 0u64
+    while i <= n {
+        if i == n || rel_path.byte(i) == 47u8 {
+            let slen: u64 = i - seg_start
+            if slen == 0u64 { return Result<bool, str>.Err("store: empty path segment") }
+            if slen == 1u64 && rel_path.byte(seg_start) == 46u8 { return Result<bool, str>.Err("store: '.' segment forbidden") }
+            if slen == 2u64 && rel_path.byte(seg_start) == 46u8 && rel_path.byte(seg_start + 1u64) == 46u8 {
+                return Result<bool, str>.Err("store: '..' traversal forbidden")
+            }
+            let last_c: u8 = rel_path.byte(i - 1u64)
+            if last_c == 46u8 || last_c == 32u8 {
+                return Result<bool, str>.Err("store: trailing dot or space forbidden in path segment")
+            }
+            let seg: str = ""
+            let sk: u64 = seg_start
+            while sk < i {
+                seg.push_byte(rel_path.byte(sk))
+                sk = sk + 1u64
+            }
+            if rstr_is_windows_reserved(seg) {
+                return Result<bool, str>.Err("store: Windows reserved device name forbidden")
+            }
+            seg_start = i + 1u64
+        } else {
+            let c: u8 = rel_path.byte(i)
+            if c < 0x20u8 || c >= 0x7fu8 || c == 92u8 || c == 58u8 {
+                return Result<bool, str>.Err("store: unsafe or non-ASCII char in extract path")
+            }
+        }
+        i = i + 1u64
+    }
+    Result<bool, str>.Ok(true)
+}
+
+pub fn rstr_validate_extract_entry(rel_path: str, is_symlink: bool, is_hardlink: bool) -> Result<bool, str> {
+    if is_symlink || is_hardlink {
+        return Result<bool, str>.Err("store: symlinks and hardlinks forbidden during extraction")
+    }
+    rstr_validate_extract_entry_kind(rel_path, rstr_entry_file())
+}
+
+test "rivet_store_cas_url_allowlist_and_extract_safety" {
+    assert rstr_contract_id() == "@ferro/dev-rivet-store@1"
+    let empty_sha: str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    assert match rstr_verify_archive_sha256(Bytes.new().view_of(), empty_sha) { .Ok(b) => b, .Err(_) => false }
+    assert match rstr_verify_archive_sha256(std.bytes.from_str("x").view_of(), empty_sha) { .Err(_) => true, .Ok(_) => false }
+    assert match rstr_object_path("/var/rivet", empty_sha) { .Ok(p) => p == "/var/rivet/objects/${empty_sha}", .Err(_) => false }
+    assert match rstr_object_path("/var/../evil", empty_sha) { .Err(_) => true, .Ok(_) => false }
+    assert match rstr_object_path("/var/rivet/", empty_sha) { .Err(_) => true, .Ok(_) => false }
+    assert match rstr_object_path("/var/rivet\n", empty_sha) { .Err(_) => true, .Ok(_) => false }
+    assert match rstr_validate_fetch_url("https://github.com/Helms-AI/ferro/archive/v0.4.2.tar.gz") { .Ok(b) => b, .Err(_) => false }
+    assert match rstr_validate_fetch_url("http://github.com/a/b.tar.gz") { .Err(_) => true, .Ok(_) => false }
+    assert match rstr_validate_fetch_url("https://user@github.com/a/b.tar.gz") { .Err(_) => true, .Ok(_) => false }
+    assert match rstr_validate_fetch_url("https://evil.com/a.tar.gz") { .Err(_) => true, .Ok(_) => false }
+    assert match rstr_validate_fetch_url("https://github.com/a/b?token=1") { .Err(_) => true, .Ok(_) => false }
+    assert match rstr_validate_fetch_url("https://github.com/../../x") { .Err(_) => true, .Ok(_) => false }
+    assert match rstr_validate_fetch_url("https://github.com/%2e%2e/x") { .Err(_) => true, .Ok(_) => false }
+    assert match rstr_validate_extract_entry("src/main.ferro", false, false) { .Ok(b) => b, .Err(_) => false }
+    assert match rstr_validate_extract_entry_kind("src", rstr_entry_dir()) { .Ok(b) => b, .Err(_) => false }
+    assert match rstr_validate_extract_entry_kind("dev/fifo", 2u8) { .Err(_) => true, .Ok(_) => false }
+    assert match rstr_validate_extract_entry("link", true, false) { .Err(_) => true, .Ok(_) => false }
+    assert match rstr_validate_extract_entry("hl", false, true) { .Err(_) => true, .Ok(_) => false }
+    assert match rstr_validate_extract_entry("../escape", false, false) { .Err(_) => true, .Ok(_) => false }
+    assert match rstr_validate_extract_entry("C:/win", false, false) { .Err(_) => true, .Ok(_) => false }
+    assert match rstr_validate_extract_entry("sub/CON.txt", false, false) { .Err(_) => true, .Ok(_) => false }
+    assert match rstr_validate_extract_entry("sub/file.", false, false) { .Err(_) => true, .Ok(_) => false }
+    assert match rstr_validate_extract_entry("sub/file ", false, false) { .Err(_) => true, .Ok(_) => false }
+}

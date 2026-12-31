@@ -1,0 +1,209 @@
+// Rivet Lock (clean-room) — deterministic schema_version: 1 lockfile, HTTPS allowlist & strict SHA-256 pinning.
+namespace dev.rivet.lock;
+
+pub fn rlck_contract_id() -> str { "@ferro/dev-rivet-lock@1" }
+
+pub struct RlckEntry {
+    pub name: str,
+    pub version: str,
+    pub sha256: str,
+    pub url: str,
+}
+
+pub fn rlck_is_valid_sha256(h: str) -> bool {
+    if h.len() != 64u64 { return false }
+    let nonzero: bool = false
+    let i: u64 = 0u64
+    while i < 64u64 {
+        let c: u8 = h.byte(i)
+        let ok: bool = (c >= 48u8 && c <= 57u8) || (c >= 97u8 && c <= 102u8)
+        if !ok { return false }
+        if c != 48u8 { nonzero = true }
+        i = i + 1u64
+    }
+    nonzero
+}
+
+priv fn rlck_cmp_str(a: str, b: str) -> i32 {
+    let min_l: u64 = if a.len() < b.len() { a.len() } else { b.len() }
+    let i: u64 = 0u64
+    while i < min_l {
+        let ca: u8 = a.byte(i)
+        let cb: u8 = b.byte(i)
+        if ca != cb { return if ca < cb { -1i32 } else { 1i32 } }
+        i = i + 1u64
+    }
+    if a.len() < b.len() { -1i32 } else if a.len() > b.len() { 1i32 } else { 0i32 }
+}
+
+priv fn rlck_has_ctl(s: str) -> bool {
+    let i: u64 = 0u64
+    while i < s.len() {
+        let c: u8 = s.byte(i)
+        if c < 0x21u8 || c >= 0x7fu8 { return true }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn rlck_starts_with(s: str, pref: str) -> bool {
+    if s.len() < pref.len() { return false }
+    let i: u64 = 0u64
+    while i < pref.len() {
+        if s.byte(i) != pref.byte(i) { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+// Strict HTTPS-only allowlisted fetch URL validator shared by lockfile and CAS store.
+// Rejects HTTP, userinfo, custom ports, non-allowlisted hosts, query/fragment, %, ;, \\, //, ., .., CTL, and > 2048 B.
+pub fn rlck_validate_fetch_url(url: str) -> Result<bool, str> {
+    if url.len() == 0u64 || url.len() > 2048u64 {
+        return Result<bool, str>.Err("url: length out of bounds")
+    }
+    if !rlck_starts_with(url, "https://") {
+        return Result<bool, str>.Err("url: only HTTPS fetch URLs are allowed")
+    }
+    let i: u64 = 0u64
+    while i < url.len() {
+        let c: u8 = url.byte(i)
+        if c <= 0x20u8 || c >= 0x7fu8 || c == 92u8 || c == 63u8 || c == 35u8 || c == 37u8 || c == 59u8 {
+            return Result<bool, str>.Err("url: disallowed character in fetch URL")
+        }
+        i = i + 1u64
+    }
+    let host_end: u64 = 8u64
+    while host_end < url.len() && url.byte(host_end) != 47u8 {
+        let hc: u8 = url.byte(host_end)
+        if hc == 64u8 || hc == 58u8 {
+            return Result<bool, str>.Err("url: userinfo and explicit ports forbidden in URL")
+        }
+        host_end = host_end + 1u64
+    }
+    let host: str = ""
+    let hi: u64 = 8u64
+    while hi < host_end {
+        host.push_byte(url.byte(hi))
+        hi = hi + 1u64
+    }
+    let allowed: bool = host == "github.com" || host == "codeload.github.com" || host == "objects.githubusercontent.com"
+    if !allowed { return Result<bool, str>.Err("url: host not in allowlist") }
+    if host_end >= url.len() - 1u64 { return Result<bool, str>.Err("url: missing archive path") }
+    // Validate path segments after host (reject empty //, trailing /, ., ..)
+    let p: u64 = host_end + 1u64
+    let seg_start: u64 = p
+    while p <= url.len() {
+        if p == url.len() || url.byte(p) == 47u8 {
+            let slen: u64 = p - seg_start
+            if slen == 0u64 { return Result<bool, str>.Err("url: empty path segment") }
+            if slen == 1u64 && url.byte(seg_start) == 46u8 { return Result<bool, str>.Err("url: '.' path segment forbidden") }
+            if slen == 2u64 && url.byte(seg_start) == 46u8 && url.byte(seg_start + 1u64) == 46u8 {
+                return Result<bool, str>.Err("url: '..' traversal in URL path forbidden")
+            }
+            seg_start = p + 1u64
+        }
+        p = p + 1u64
+    }
+    Result<bool, str>.Ok(true)
+}
+
+pub fn rlck_validate_entries(entries: Vec<RlckEntry>) -> Result<bool, str> {
+    let parsed: Vec<RmodSemVer> = Vec.new()
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let e: RlckEntry = entries[i]
+        if !rmod_is_valid_pkg_name(e.name) { return Result<bool, str>.Err("lock: invalid package name") }
+        if rlck_has_ctl(e.version) { return Result<bool, str>.Err("lock: control char in version") }
+        let sv: RmodSemVer = match rmod_parse_semver(e.version) {
+            .Ok(v) => v,
+            .Err(err) => return Result<bool, str>.Err(err),
+        }
+        if !rlck_is_valid_sha256(e.sha256) { return Result<bool, str>.Err("lock: invalid or all-zero sha256 digest") }
+        let _uok: bool = match rlck_validate_fetch_url(e.url) {
+            .Ok(b) => b,
+            .Err(err) => return Result<bool, str>.Err(err),
+        }
+        let j: u64 = 0u64
+        while j < parsed.len() {
+            // SemVer 2.0 §10: +build metadata does not alter package version identity
+            if entries[j].name == e.name && rmod_cmp_semver(parsed[j], sv) == 0i32 {
+                return Result<bool, str>.Err("lock: duplicate package+version entry")
+            }
+            j = j + 1u64
+        }
+        parsed.push(sv)
+        i = i + 1u64
+    }
+    Result<bool, str>.Ok(true)
+}
+
+pub fn rlck_render_canonical(entries: Vec<RlckEntry>) -> Result<str, str> {
+    let _ok: bool = match rlck_validate_entries(entries) { .Ok(b) => b, .Err(e) => return Result<str, str>.Err(e) }
+    let sorted: Vec<RlckEntry> = Vec.new()
+    let sorted_sv: Vec<RmodSemVer> = Vec.new()
+    let si: u64 = 0u64
+    while si < entries.len() {
+        let e: RlckEntry = entries[si]
+        let sv: RmodSemVer = match rmod_parse_semver(e.version) { .Ok(v) => v, .Err(err) => return Result<str, str>.Err(err) }
+        sorted.push(e)
+        sorted_sv.push(sv)
+        si = si + 1u64
+    }
+    let i: u64 = 1u64
+    while i < sorted.len() {
+        let cur: RlckEntry = sorted[i]
+        let cur_sv: RmodSemVer = sorted_sv[i]
+        let j: u64 = i
+        while j > 0u64 {
+            let cn: i32 = rlck_cmp_str(sorted[j - 1u64].name, cur.name)
+            let swap: bool = cn > 0i32 || (cn == 0i32 && rmod_cmp_semver(sorted_sv[j - 1u64], cur_sv) > 0i32)
+            if swap {
+                sorted[j] = sorted[j - 1u64]
+                sorted_sv[j] = sorted_sv[j - 1u64]
+                j = j - 1u64
+            } else { break }
+        }
+        sorted[j] = cur
+        sorted_sv[j] = cur_sv
+        i = i + 1u64
+    }
+    let out: str = "schema_version=1\n"
+    let k: u64 = 0u64
+    while k < sorted.len() {
+        let e: RlckEntry = sorted[k]
+        out.push("pkg ${e.name} ${e.version} sha256:${e.sha256} ${e.url}\n")
+        k = k + 1u64
+    }
+    Result<str, str>.Ok(out)
+}
+
+test "rivet_lock_sha256_dedup_and_canonical_sort" {
+    assert rlck_contract_id() == "@ferro/dev-rivet-lock@1"
+    let good_h: str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    let zero_h: str = "0000000000000000000000000000000000000000000000000000000000000000"
+    let u1: str = "https://github.com/Helms-AI/zlib/archive/v1.0.0.tar.gz"
+    let u2: str = "https://github.com/Helms-AI/alpha/archive/v0.2.0.tar.gz"
+    assert rlck_is_valid_sha256(good_h) && !rlck_is_valid_sha256(zero_h) && !rlck_is_valid_sha256("ABC")
+    let es: Vec<RlckEntry> = Vec.new()
+    es.push(RlckEntry { name: "zlib", version: "1.0.0", sha256: good_h, url: u1 })
+    es.push(RlckEntry { name: "alpha", version: "10.0.0", sha256: good_h, url: u2 })
+    es.push(RlckEntry { name: "alpha", version: "2.0.0", sha256: good_h, url: u2 })
+    let out: str = match rlck_render_canonical(es) { .Ok(s) => s, .Err(_) => "" }
+    assert out.contains("schema_version=1\npkg alpha 2.0.0") && out.contains("\npkg alpha 10.0.0") && out.contains("\npkg zlib 1.0.0")
+    // Reject +build duplicate identity bypass
+    let dup_b: Vec<RlckEntry> = Vec.new()
+    dup_b.push(RlckEntry { name: "alpha", version: "1.0.0", sha256: good_h, url: u2 })
+    dup_b.push(RlckEntry { name: "alpha", version: "1.0.0+b1", sha256: good_h, url: u2 })
+    assert match rlck_render_canonical(dup_b) { .Err(_) => true, .Ok(_) => false }
+    // Reject lockfile injection & non-HTTPS/traversal URLs
+    let inj: Vec<RlckEntry> = Vec.new()
+    inj.push(RlckEntry { name: "alpha", version: "1.0.0+x\npkg evil 0.0.1", sha256: good_h, url: u2 })
+    assert match rlck_render_canonical(inj) { .Err(_) => true, .Ok(_) => false }
+    assert match rlck_validate_fetch_url("http://github.com/a/b.tar.gz") { .Err(_) => true, .Ok(_) => false }
+    assert match rlck_validate_fetch_url("https://github.com/../../x") { .Err(_) => true, .Ok(_) => false }
+    assert match rlck_validate_fetch_url("https://github.com/%2e%2e/x") { .Err(_) => true, .Ok(_) => false }
+    assert match rlck_validate_fetch_url("https://github.com/a//b") { .Err(_) => true, .Ok(_) => false }
+    assert match rlck_validate_fetch_url("https://github.com:443/a/b") { .Err(_) => true, .Ok(_) => false }
+    assert match rlck_validate_fetch_url("aaaaaaaaaa") { .Err(_) => true, .Ok(_) => false }
+}
