@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "profile": "lib",
+  "name": "Rivet",
+  "slug": "rivet",
+  "version_files": [
+    "pkg/rivet.cli/package.ferro",
+    "pkg/rivet.lock/package.ferro",
+    "pkg/rivet.model/package.ferro",
+    "pkg/rivet.recipe/package.ferro",
+    "pkg/rivet.store/package.ferro",
+    "pkg/rivet/package.ferro",
+    "pkg/rivet/version.ferro"
+  ],
+  "pure_ferro": ["pkg"],
+  "tests": [
+    ["ferro", "check", "."],
+    ["ferro", "test", "."]
+  ]
+}

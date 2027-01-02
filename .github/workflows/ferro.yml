@@ -1,3 +1,4 @@
+# The same file in every Ferro repository. Do not edit it: ferro-ctl update changes the version.
 name: ferro
 
 on:
@@ -6,23 +7,19 @@ on:
   pull_request:
     branches: [main, develop]
   workflow_dispatch:
+    inputs:
+      preview:
+        description: Name of a preview to sign and share, such as "Designer Scan"
+        type: string
+      branch:
+        description: Branch to build the preview from
+        type: string
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
 
 jobs:
   ferro:
-    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-ci-lib.yml@v1.4.0
-    with:
-      ferro-version: "0.5.2"
-      version-file: pkg/rivet/version.ferro
-      pure-ferro-dirs: pkg
-      workflows-ref: v1.4.0
-  backmerge:
-    needs: [ferro]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    permissions:
-      contents: write
-      pull-requests: write
-    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-backmerge-develop.yml@v1.4.0
+    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-pipeline.yml@v2.5.0
     secrets: inherit
