@@ -1,12 +1,12 @@
 // Rivet — Canonical Version & Contract IDs.
 namespace dev.rivet;
 
-pub fn rivet_version() -> str { "0.2.0" }
+pub fn rivet_version() -> str { "0.3.0" }
 pub fn rivet_name() -> str { "rivet" }
 pub fn dev_rivet_contract_id() -> str { "@ferro/dev-rivet@1" }
 
 test "version_and_contract_ids" {
-    assert rivet_version() == "0.2.0"
+    assert rivet_version() == "0.3.0"
     assert rivet_name() == "rivet"
     assert dev_rivet_contract_id() == "@ferro/dev-rivet@1"
 }
